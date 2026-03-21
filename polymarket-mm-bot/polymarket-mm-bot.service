@@ -1,0 +1,25 @@
+[Unit]
+Description=Polymarket Market Making Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=botuser
+WorkingDirectory=/opt/polymarket-mm-bot
+ExecStart=/opt/polymarket-mm-bot/venv/bin/python -m bot.main
+Restart=on-failure
+RestartSec=10
+Environment="CONFIG_PATH=/opt/polymarket-mm-bot/config.toml"
+EnvironmentFile=/opt/polymarket-mm-bot/.env
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=polymarket-mm
+
+# Resource limits
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

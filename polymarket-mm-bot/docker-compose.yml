@@ -1,0 +1,56 @@
+version: "3.9"
+
+services:
+  bot:
+    build: .
+    container_name: polymarket-mm-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./trades.db:/app/trades.db
+      - ./logs:/app/logs
+      - ./config.toml:/app/config.toml:ro
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/metrics')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: polymarket-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+    depends_on:
+      - bot
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: polymarket-grafana
+    restart: unless-stopped
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/provisioning/dashboards/polymarket.json
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus_data:
+  grafana_data:
