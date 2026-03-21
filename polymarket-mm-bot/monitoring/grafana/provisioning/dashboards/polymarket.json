@@ -1,0 +1,132 @@
+{
+  "title": "Polymarket MM Bot",
+  "uid": "polymarket-mm",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Daily PnL (USDC)",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "polymarket_daily_pnl", "legendFormat": "Daily PnL"}],
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"steps": [
+            {"color": "red", "value": null},
+            {"color": "yellow", "value": 0},
+            {"color": "green", "value": 1}
+          ]},
+          "unit": "currencyUSD",
+          "decimals": 2
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Total PnL (USDC)",
+      "type": "stat",
+      "gridPos": {"x": 4, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "polymarket_total_pnl", "legendFormat": "Total PnL"}],
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"steps": [
+            {"color": "red", "value": null},
+            {"color": "yellow", "value": 0},
+            {"color": "green", "value": 1}
+          ]},
+          "unit": "currencyUSD"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "BTC Price",
+      "type": "stat",
+      "gridPos": {"x": 8, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "polymarket_btc_price", "legendFormat": "BTC/USDT"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD", "decimals": 0}}
+    },
+    {
+      "id": 4,
+      "title": "Win Rate",
+      "type": "gauge",
+      "gridPos": {"x": 12, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "polymarket_win_rate * 100", "legendFormat": "Win %"}],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0, "max": 100, "unit": "percent",
+          "thresholds": {"steps": [
+            {"color": "red", "value": 0},
+            {"color": "yellow", "value": 50},
+            {"color": "green", "value": 70}
+          ]}
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Cumulative PnL over Time",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [{"expr": "polymarket_total_pnl", "legendFormat": "Cumulative PnL"}],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {"lineWidth": 2, "fillOpacity": 10}
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Inventory",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "polymarket_inv_up", "legendFormat": "UP shares"},
+        {"expr": "polymarket_inv_down", "legendFormat": "DOWN shares"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short"}}
+    },
+    {
+      "id": 7,
+      "title": "Active Orders",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 12, "w": 3, "h": 3},
+      "targets": [{"expr": "polymarket_active_orders"}]
+    },
+    {
+      "id": 8,
+      "title": "Fills Today",
+      "type": "stat",
+      "gridPos": {"x": 3, "y": 12, "w": 3, "h": 3},
+      "targets": [{"expr": "polymarket_fills_today"}]
+    },
+    {
+      "id": 9,
+      "title": "Rebate Est.",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 12, "w": 3, "h": 3},
+      "targets": [{"expr": "polymarket_rebate_est"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD"}}
+    },
+    {
+      "id": 10,
+      "title": "Bot Paused",
+      "type": "stat",
+      "gridPos": {"x": 9, "y": 12, "w": 3, "h": 3},
+      "targets": [{"expr": "polymarket_is_paused"}],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "ACTIVE", "color": "green"}}},
+            {"type": "value", "options": {"1": {"text": "PAUSED", "color": "red"}}}
+          ]
+        }
+      }
+    }
+  ]
+}

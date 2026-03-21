@@ -131,3 +131,75 @@ class GammaClient:
         except Exception as exc:
             logger.warning("Failed to get fee rate for %s: %s", token_id, exc)
             return 0
+
+    async def refresh_fee_rate(self, market: "Market") -> int:
+        """Re-fetch fee rate for both tokens of a market; return updated bps."""
+        fee = await self.get_fee_rate(market.token_id_up)
+        if fee == 0:
+            fee = await self.get_fee_rate(market.token_id_down)
+        return fee
+
+    async def resolve_market(self, market: "Market") -> Optional[str]:
+        """
+        Query Gamma API for market resolution.
+        Returns "UP", "DOWN", or None if not yet resolved.
+        """
+        try:
+            url = f"{self._gamma_url}/markets"
+            params = {"slug": market.slug}
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(url, params=params)
+                resp.raise_for_status()
+                data = resp.json()
+
+            markets = data if isinstance(data, list) else data.get("markets", [])
+            if not markets:
+                return None
+
+            raw = markets[0]
+            # Check if market is resolved
+            resolved = raw.get("resolved", raw.get("isResolved", False))
+            if not resolved:
+                return None
+
+            # Find winning outcome token
+            tokens = raw.get("tokens", [])
+            for t in tokens:
+                outcome = t.get("outcome", "").upper()
+                winner = t.get("winner", False)
+                if winner and outcome in ("UP", "YES"):
+                    return "UP"
+                if winner and outcome in ("DOWN", "NO"):
+                    return "DOWN"
+
+            # Fallback: check resolution price
+            for t in tokens:
+                outcome = t.get("outcome", "").upper()
+                price = float(t.get("price", 0))
+                if price >= 0.99:
+                    if outcome in ("UP", "YES"):
+                        return "UP"
+                    if outcome in ("DOWN", "NO"):
+                        return "DOWN"
+
+            return None
+
+        except Exception as exc:
+            logger.warning("Failed to resolve market %s: %s", market.slug, exc)
+            return None
+
+    async def wait_for_resolution(
+        self, market: "Market", timeout: float = 60.0, poll_interval: float = 5.0
+    ) -> Optional[str]:
+        """Poll until market resolves or timeout elapses. Returns 'UP'/'DOWN'/None."""
+        import asyncio as _asyncio
+        elapsed = 0.0
+        while elapsed < timeout:
+            result = await self.resolve_market(market)
+            if result is not None:
+                logger.info("Market %s resolved: %s", market.slug, result)
+                return result
+            await _asyncio.sleep(poll_interval)
+            elapsed += poll_interval
+        logger.warning("Market %s did not resolve within %.0fs", market.slug, timeout)
+        return None

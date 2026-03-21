@@ -10,6 +10,7 @@ from ..config import BotConfig
 from ..data.binance_feed import BinanceFeed
 from ..data.gamma_client import GammaClient
 from ..execution.order_manager import OrderManager
+from ..monitoring.alerts import AlertManager
 from ..risk.circuit_breaker import CircuitBreaker
 from ..risk.position_sizer import can_trade
 from ..state import BotState
@@ -18,6 +19,9 @@ from ..utils.time_utils import secs_until_next_window, time_remaining as calc_ti
 from .pricing import calculate_quotes
 from .signals import generate_directional_signal
 from .volatility import detect_regime, size_for_regime
+
+_LOW_FILL_RATE_THRESHOLD = 0.10   # warn if fill rate drops below 10%
+_FILL_RATE_CHECK_WINDOWS = 10     # check after every N windows traded
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +41,7 @@ class MarketMaker:
         circuit_breaker: CircuitBreaker,
         on_metrics_update: Optional[Callable] = None,
         trade_log=None,
+        alerts: Optional[AlertManager] = None,
     ) -> None:
         self._config = config
         self._state = state
@@ -46,6 +51,8 @@ class MarketMaker:
         self._cb = circuit_breaker
         self._on_metrics = on_metrics_update
         self._trade_log = trade_log
+        self._alerts = alerts or AlertManager()
+        self._windows_traded = 0
 
     async def run(self) -> None:
         """Infinite market making loop."""
@@ -70,32 +77,52 @@ class MarketMaker:
             else [sc.market_type]
         )
 
-        traded_any = False
-        for asset in assets:
-            for mt in market_types:
-                market = await self._gamma.find_active_market(asset, mt)
-                if market is None:
-                    logger.debug("No active %s market for %s", mt, asset)
-                    continue
+        # Discover all active markets concurrently
+        discover_tasks = [
+            self._gamma.find_active_market(asset, mt)
+            for asset in assets
+            for mt in market_types
+        ]
+        discovered = await asyncio.gather(*discover_tasks, return_exceptions=True)
 
-                remaining = calc_time_remaining(market)
-                cfg = self._config.risk
-                if remaining < cfg.pre_settlement_cancel_secs + 5:
-                    logger.debug("Window too close to end for %s/%s", asset, mt)
-                    continue
+        # Pair each result with (asset, mt)
+        pairs = [
+            (asset, mt)
+            for asset in assets
+            for mt in market_types
+        ]
 
-                self._state.set_current_market(asset, market)
-                await self._trade_window(market)
-                self._state.set_current_market(asset, None)
-                traded_any = True
+        tradeable: list[Market] = []
+        cfg = self._config.risk
+        for (asset, mt), market in zip(pairs, discovered):
+            if isinstance(market, Exception) or market is None:
+                logger.debug("No active %s market for %s", mt, asset)
+                continue
+            remaining = calc_time_remaining(market)
+            if remaining < cfg.pre_settlement_cancel_secs + 5:
+                logger.debug("Window too close to end for %s/%s", asset, mt)
+                continue
+            if len(tradeable) >= cfg.max_concurrent_markets:
+                logger.debug("Max concurrent markets reached, skipping %s/%s", asset, mt)
+                continue
+            tradeable.append(market)
 
-        if not traded_any:
-            # Wait until next window
+        if not tradeable:
             mt = market_types[0]
-            wait = secs_until_next_window(mt)
-            wait = min(wait, 30.0)
+            wait = min(secs_until_next_window(mt), 30.0)
             logger.info("No active markets — waiting %.0fs for next window", wait)
             await asyncio.sleep(max(1.0, wait))
+            return
+
+        # Trade all markets in parallel
+        async def _trade_one(market: Market) -> None:
+            self._state.set_current_market(market.asset, market)
+            try:
+                await self._trade_window(market)
+            finally:
+                self._state.set_current_market(market.asset, None)
+
+        await asyncio.gather(*[_trade_one(m) for m in tradeable], return_exceptions=True)
 
     async def _trade_window(self, market: Market) -> None:
         """Trade a single market window from entry to Phase D exit."""
@@ -114,6 +141,8 @@ class MarketMaker:
 
         active_up_id: Optional[str] = None
         active_down_id: Optional[str] = None
+        fee_refresh_counter = 0
+        _FEE_REFRESH_EVERY = 30  # refresh every 30 quote cycles (~60s)
 
         while True:
             remaining = calc_time_remaining(market)
@@ -143,6 +172,15 @@ class MarketMaker:
                 active_up_id = active_down_id = None
                 await asyncio.sleep(sc.quote_refresh_secs)
                 continue
+
+            # Periodic fee-rate refresh
+            fee_refresh_counter += 1
+            if fee_refresh_counter >= _FEE_REFRESH_EVERY:
+                fee_refresh_counter = 0
+                new_fee = await self._gamma.refresh_fee_rate(market)
+                if new_fee and new_fee != market.fee_rate_bps:
+                    logger.info("Fee rate updated: %d → %d bps", market.fee_rate_bps, new_fee)
+                    market.fee_rate_bps = new_fee
 
             # Update vol regime
             candles = self._binance.get_candles(asset)
@@ -192,6 +230,9 @@ class MarketMaker:
                     post_only=sc.post_only,
                 )
 
+            # Track quote placements for fill rate
+            self._state.increment_quotes(2)
+
             logger.debug(
                 "Quotes [%s] UP=%.4f DOWN=%.4f phase=%s regime=%s remaining=%.0fs",
                 market.slug, quotes.up_bid, quotes.down_bid,
@@ -208,29 +249,77 @@ class MarketMaker:
         await self._settle_window(market)
 
     async def _settle_window(self, market: Market) -> None:
-        """Wait for settlement and compute PnL."""
-        # Wait for market to resolve (~10s after end)
-        await asyncio.sleep(12)
+        """Query Gamma API for resolution and compute PnL."""
+        # Brief wait to let Polymarket propagate resolution
+        await asyncio.sleep(8)
 
         asset = market.asset
         inv = self._state.get_inventory(asset)
         inv_up = inv.get(Outcome.UP, 0.0)
         inv_down = inv.get(Outcome.DOWN, 0.0)
 
-        if inv_up == 0 and inv_down == 0:
-            logger.info("No inventory at settlement for %s", market.slug)
-            return
+        # Query actual resolution from Gamma API (up to 60s poll)
+        winner = await self._gamma.wait_for_resolution(market, timeout=60.0)
 
-        # TODO: Query actual resolution from Gamma API
-        # For now: assume no position changes (PnL calculated on fills)
+        pnl = 0.0
+        rebate_est = 0.0
+
+        if inv_up > 0 or inv_down > 0:
+            if winner == "UP":
+                pnl = inv_up * 1.0 - inv_down * 0.0   # winning tokens worth $1
+                self._state.record_win() if inv_up >= inv_down else self._state.record_loss()
+            elif winner == "DOWN":
+                pnl = inv_down * 1.0 - inv_up * 0.0
+                self._state.record_win() if inv_down >= inv_up else self._state.record_loss()
+            else:
+                logger.warning("Settlement unknown for %s — no PnL recorded", market.slug)
+
+            # Estimate rebate (25% of taker fees on our maker quotes)
+            from ..utils.math_utils import maker_rebate, taker_fee
+            total_inv = inv_up + inv_down
+            avg_price = 0.45  # approximate mid
+            rebate_est = maker_rebate(taker_fee(market.fee_rate_bps, avg_price, total_inv))
+            self._state.add_rebate_estimate(rebate_est)
+
+        self._state.add_daily_pnl(pnl)
+
         logger.info(
-            "Settlement %s: inv_up=%.2f inv_down=%.2f",
-            market.slug, inv_up, inv_down,
+            "Settlement %s: winner=%s inv_up=%.2f inv_down=%.2f pnl=%.4f rebate=%.4f",
+            market.slug, winner or "?", inv_up, inv_down, pnl, rebate_est,
         )
+
+        # Persist to trade log
+        if self._trade_log and (inv_up > 0 or inv_down > 0):
+            import time as _time
+            await self._trade_log.log_settlement(
+                timestamp=_time.time(),
+                market_slug=market.slug,
+                asset=asset,
+                winning_outcome=winner or "UNKNOWN",
+                inv_up=inv_up,
+                inv_down=inv_down,
+                pnl=pnl,
+                rebate_est=rebate_est,
+                cumulative_pnl=self._state.total_pnl,
+            )
 
         # Reset inventory for this asset
         self._state.reset_inventory(asset)
         self._state.current_phase = TradingPhase.IDLE
+
+        # Send settlement alert
+        if winner and (inv_up > 0 or inv_down > 0):
+            asyncio.create_task(
+                self._alerts.settlement(market.slug, winner, pnl)
+            )
+
+        # Periodic fill rate check
+        self._windows_traded += 1
+        if self._windows_traded % _FILL_RATE_CHECK_WINDOWS == 0:
+            fill_rate = self._state.fill_rate
+            if fill_rate < _LOW_FILL_RATE_THRESHOLD and fill_rate > 0:
+                logger.warning("Low fill rate: %.1f%%", fill_rate * 100)
+                asyncio.create_task(self._alerts.low_fill_rate(fill_rate))
 
     def _determine_phase(self, remaining: float) -> TradingPhase:
         sc = self._config.strategy

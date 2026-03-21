@@ -26,6 +26,11 @@ case "$CMD" in
     pytest tests/ -v
     ;;
 
+  backtest)
+    echo "▶ Running backtest (7 days, BTC, 5m)..."
+    python -m bot.backtest "${@:2}"
+    ;;
+
   docker-build)
     echo "▶ Building Docker image..."
     docker build -t polymarket-mm-bot .

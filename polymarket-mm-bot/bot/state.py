@@ -52,6 +52,7 @@ class BotState:
         self._fills_today: int = 0
         self._wins_today: int = 0
         self._losses_today: int = 0
+        self._quotes_today: int = 0  # total quote-side placements (for fill rate)
 
         # USDC balance
         self._usdc_balance: float = 0.0
@@ -268,6 +269,19 @@ class BotState:
         with self._lock:
             self._fills_today += 1
 
+    def increment_quotes(self, count: int = 2) -> None:
+        """Track quote placements (2 per cycle = UP + DOWN)."""
+        with self._lock:
+            self._quotes_today += count
+
+    @property
+    def fill_rate(self) -> float:
+        """fills / quotes placed today."""
+        with self._lock:
+            if self._quotes_today == 0:
+                return 0.0
+            return self._fills_today / self._quotes_today
+
     def record_win(self) -> None:
         with self._lock:
             self._wins_today += 1
@@ -337,5 +351,6 @@ class BotState:
             self._fills_today = 0
             self._wins_today = 0
             self._losses_today = 0
+            self._quotes_today = 0
             self._rebate_estimate = 0.0
             self._consecutive_losses = 0

@@ -64,6 +64,7 @@ class DashboardServer:
         r.add_post("/api/resume", self._post_resume)
         r.add_post("/api/cancel-all", self._post_cancel_all)
         r.add_get("/ws", self._websocket_handler)
+        r.add_get("/prometheus", self._get_prometheus)
         r.add_get("/", self._serve_index)
         r.add_route("OPTIONS", "/{tail:.*}", self._options_handler)
 
@@ -145,6 +146,53 @@ class DashboardServer:
             for o in orders
         ]
         return _json_response(data)
+
+    async def _get_prometheus(self, request: web.Request) -> web.Response:
+        """Prometheus text exposition format for Grafana scraping."""
+        m = self._metrics.snapshot()
+        lines = [
+            "# HELP polymarket_daily_pnl Daily profit/loss in USDC",
+            "# TYPE polymarket_daily_pnl gauge",
+            f"polymarket_daily_pnl {m.daily_pnl}",
+            "# HELP polymarket_total_pnl Cumulative profit/loss in USDC",
+            "# TYPE polymarket_total_pnl gauge",
+            f"polymarket_total_pnl {m.total_pnl}",
+            "# HELP polymarket_btc_price Current BTC price",
+            "# TYPE polymarket_btc_price gauge",
+            f"polymarket_btc_price {m.btc_price}",
+            "# HELP polymarket_inv_up UP token inventory",
+            "# TYPE polymarket_inv_up gauge",
+            f"polymarket_inv_up {m.inv_up}",
+            "# HELP polymarket_inv_down DOWN token inventory",
+            "# TYPE polymarket_inv_down gauge",
+            f"polymarket_inv_down {m.inv_down}",
+            "# HELP polymarket_active_orders Current open orders",
+            "# TYPE polymarket_active_orders gauge",
+            f"polymarket_active_orders {m.active_orders}",
+            "# HELP polymarket_fills_today Fills today",
+            "# TYPE polymarket_fills_today counter",
+            f"polymarket_fills_today {m.fills_today}",
+            "# HELP polymarket_win_rate Win rate (settled markets)",
+            "# TYPE polymarket_win_rate gauge",
+            f"polymarket_win_rate {m.win_rate}",
+            "# HELP polymarket_rebate_est Estimated rebate income today (USDC)",
+            "# TYPE polymarket_rebate_est gauge",
+            f"polymarket_rebate_est {m.rebate_est}",
+            "# HELP polymarket_uptime_secs Bot uptime in seconds",
+            "# TYPE polymarket_uptime_secs counter",
+            f"polymarket_uptime_secs {m.uptime_secs}",
+            "# HELP polymarket_is_paused 1 if bot is paused",
+            "# TYPE polymarket_is_paused gauge",
+            f"polymarket_is_paused {1 if m.is_paused else 0}",
+            "# HELP polymarket_consecutive_losses Consecutive losing settlements",
+            "# TYPE polymarket_consecutive_losses gauge",
+            f"polymarket_consecutive_losses {m.consecutive_losses}",
+            "# HELP polymarket_usdc_balance USDC wallet balance",
+            "# TYPE polymarket_usdc_balance gauge",
+            f"polymarket_usdc_balance {m.usdc_balance}",
+        ]
+        body = "\n".join(lines) + "\n"
+        return web.Response(body=body, content_type="text/plain")
 
     async def _get_config(self, request: web.Request) -> web.Response:
         from ..config import StrategyConfig, RiskConfig

@@ -111,7 +111,11 @@ class ClobClientWrapper:
             fee_rate_bps=fee_rate_bps,
         )
         signed = self._client.create_order(args)
-        order_type = OrderType.GTC
+        # GTX = post-only (maker-only). Falls back to GTC if GTX unsupported.
+        if post_only:
+            order_type = getattr(OrderType, "GTX", OrderType.GTC)
+        else:
+            order_type = OrderType.GTC
         resp = self._client.post_order(signed, order_type)
 
         if resp and resp.get("success"):

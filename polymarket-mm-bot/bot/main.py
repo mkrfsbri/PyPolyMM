@@ -20,6 +20,7 @@ from .data.gamma_client import GammaClient
 from .data.polymarket_feed import PolymarketFeed
 from .execution.clob_client import ClobClientWrapper
 from .execution.order_manager import OrderManager
+from .monitoring.alerts import AlertManager
 from .monitoring.api_server import DashboardServer
 from .monitoring.logger import setup_logging
 from .monitoring.metrics import MetricsAggregator
@@ -89,6 +90,7 @@ async def main() -> None:
     # 7. Init components
     metrics = MetricsAggregator(state)
     circuit_breaker = CircuitBreaker(state, config.risk)
+    alerts = AlertManager()
     gamma_client = GammaClient(
         gamma_url=config.polymarket.gamma_url,
         clob_url=config.polymarket.clob_url,
@@ -113,7 +115,11 @@ async def main() -> None:
         gamma_client=gamma_client,
         circuit_breaker=circuit_breaker,
         trade_log=trade_log,
+        alerts=alerts,
     )
+
+    # Send startup alert
+    await alerts.bot_started(config.strategy.assets, config.risk.bankroll)
 
     # 11. Dashboard
     dashboard: DashboardServer | None = None
@@ -183,6 +189,7 @@ async def main() -> None:
         await dashboard.stop()
 
     await trade_log.close()
+    await alerts.bot_stopped()
     logger.info("Bot stopped cleanly.")
 
 
