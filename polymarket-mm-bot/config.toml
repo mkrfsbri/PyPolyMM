@@ -1,0 +1,47 @@
+[polymarket]
+clob_url = "https://clob.polymarket.com"
+gamma_url = "https://gamma-api.polymarket.com"
+ws_url = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
+chain_id = 137
+signature_type = 2
+
+[binance]
+ws_url = "wss://stream.binance.com:9443/ws"
+rest_url = "https://api.binance.com"
+
+[strategy]
+target_bid_price = 0.45
+base_spread = 0.04
+min_spread = 0.02
+max_spread = 0.10
+order_size = 10.0
+quote_refresh_secs = 2.0
+market_type = "5m"
+assets = ["btc"]
+post_only = true
+directional_bias_enabled = true
+directional_threshold = 0.03
+phase_a_end_secs = 60
+phase_b_end_secs = 15
+phase_d_start_secs = 5
+max_token_price = 0.85
+vol_lookback_minutes = 15
+
+[risk]
+bankroll = 1000.0
+max_exposure_pct = 0.02
+max_concurrent_markets = 3
+daily_loss_limit_pct = 0.05
+max_inventory_ratio = 0.70
+circuit_breaker_losses = 5
+pre_settlement_cancel_secs = 10
+
+[dashboard]
+enabled = true
+port = 8080
+ws_port = 8081
+
+[simulation]
+enabled = false
+fill_probability = 0.40
+slippage_bps = 5
